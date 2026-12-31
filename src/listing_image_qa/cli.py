@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from .core import PRESETS, scan
+from .ocr import OcrUnavailableError
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -42,6 +43,34 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Approved reference product image; each scanned image's foreground "
              "aspect and fill ratio are compared against it",
+    )
+    scan_parser.add_argument(
+        "--expect-text",
+        action="append",
+        default=None,
+        metavar="WORDS",
+        help='Comma-separated text that must appear on the product, checked '
+             'via OCR, e.g. --expect-text "STOP,START". Repeatable.',
+    )
+    scan_parser.add_argument(
+        "--forbid-text",
+        action="append",
+        default=None,
+        metavar="WORDS",
+        help="Comma-separated text that must NOT appear (competitor names, "
+             "garbled words), checked via OCR. Repeatable.",
+    )
+    scan_parser.add_argument(
+        "--ocr-backend",
+        choices=["auto", "tesseract", "rapidocr"],
+        default="auto",
+        help="OCR backend for text checks (default auto: tesseract CLI if "
+             "installed, else rapidocr-onnxruntime if installed)",
+    )
+    scan_parser.add_argument(
+        "--ocr-lang",
+        default="eng",
+        help="Tesseract language code(s), e.g. eng or eng+chi_sim (default eng)",
     )
     scan_parser.add_argument(
         "--max-size-mb",
@@ -83,8 +112,12 @@ def main(argv: list[str] | None = None) -> int:
             max_size_mb=args.max_size_mb,
             recursive=not args.no_recursive,
             reference=args.reference,
+            expect_text=args.expect_text,
+            forbid_text=args.forbid_text,
+            ocr_backend=args.ocr_backend,
+            ocr_lang=args.ocr_lang,
         )
-    except ValueError as exc:
+    except (ValueError, OcrUnavailableError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
 
