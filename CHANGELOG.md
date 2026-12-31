@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.4.0 — 2026-12-31
+
+- Marketplace preset pack (roadmap complete): `ebay-main`, `etsy-main`,
+  `shopify-main`, and `walmart-main` join `amazon-main`. Every number comes
+  from the platform's official help page, checked 2026-12-31 and documented
+  with source links in docs/presets.md. Hard platform limits are errors;
+  platform recommendations ("we recommend", "usually displays best",
+  "may not finish uploading") are warnings.
+- Preset model now supports range rules: min/max width, height and longest
+  side, megapixel cap, aspect-ratio range, recommended-size warnings, and a
+  file-size warning threshold. Exact-size generic presets behave exactly as
+  before.
+- `amazon-main` calibrated to Amazon's product image guide: longest side
+  500-10000 px (error outside), warning below the 1000 px zoom threshold,
+  pure-white background warning. The previous unverified 10 MB file cap was
+  removed because the guide states no file-size limit.
+- `listing-image-qa presets` now prints each preset's rules, description,
+  and official source URL.
+- Test suite expanded from 20 to 27 tests.
+
 ## 0.3.0 — 2026-12-31
 
 - OCR on-product text checks: `--expect-text "STOP,START"` (repeatable,
