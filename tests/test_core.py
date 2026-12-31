@@ -1,3 +1,6 @@
+import base64
+import io
+import re
 import sys
 import tempfile
 import unittest
@@ -8,7 +11,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from PIL import Image, ImageDraw  # noqa: E402
 
 from listing_image_qa import __version__  # noqa: E402
-from listing_image_qa.cli import main as cli_main  # noqa: E402
+from listing_image_qa.cli import build_parser, main as cli_main  # noqa: E402
+from listing_image_qa.ocr import (  # noqa: E402
+    OcrUnavailableError,
+    check_texts,
+    get_ocr_backend,
+    normalize_text,
+    parse_text_list,
+)
 from listing_image_qa.core import (  # noqa: E402
     PRESETS,
     average_hash,
@@ -149,8 +159,86 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(code, 0)  # warnings only, no errors
             self.assertIn("data:image/jpeg;base64,", html_path.read_text(encoding="utf-8"))
 
-    def test_version_is_0_2_0(self):
-        self.assertEqual(__version__, "0.2.0")
+    def test_version_is_0_3_0(self):
+        self.assertEqual(__version__, "0.3.0")
+
+    # --- OCR text checks (injected fake backend; no real OCR needed) ---
+
+    def test_ocr_expect_text_hit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_product_image(Path(tmp) / "a.png")
+            report = scan(tmp, expect_text="STOP,START",
+                          ocr=lambda path: "STOP START 199:59")
+            result = report.results[0]
+            self.assertFalse(any("expected text" in w for w in result.warnings))
+            self.assertEqual(result.metrics["ocr_text"], "STOP START 199:59")
+
+    def test_ocr_expect_text_missing_warns_with_summary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_product_image(Path(tmp) / "a.png")
+            report = scan(tmp, expect_text=["STOP,START"],
+                          ocr=lambda path: "ST0P only")
+            result = report.results[0]
+            self.assertEqual(result.metrics["ocr_missing_text"], ["STOP", "START"])
+            self.assertTrue(any("expected text not found: 'STOP'" in w
+                                and "ST0P only" in w for w in result.warnings))
+
+    def test_ocr_forbid_text_found(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_product_image(Path(tmp) / "a.png")
+            report = scan(tmp, forbid_text="CompetitorBrand",
+                          ocr=lambda path: "made by competitorbrand inc")
+            result = report.results[0]
+            self.assertEqual(result.metrics["ocr_forbidden_text"], ["CompetitorBrand"])
+            self.assertTrue(any("forbidden text found" in w for w in result.warnings))
+
+    def test_ocr_normalized_matching(self):
+        self.assertEqual(normalize_text("Stop!"), "stop")
+        missing, forbidden = check_texts("s t o p ... 199 59", ["STOP", "199:59"], [])
+        self.assertEqual(missing, [])
+        self.assertEqual(forbidden, [])
+        self.assertEqual(parse_text_list(["A,B", "C", "A"]), ["A", "B", "C"])
+
+    def test_ocr_no_backend_raises_clear_error(self):
+        from unittest import mock
+        import listing_image_qa.ocr as ocr_module
+        with mock.patch.object(ocr_module.shutil, "which", return_value=None), \
+             mock.patch.object(ocr_module, "_rapidocr_installed", return_value=False):
+            with self.assertRaises(OcrUnavailableError) as ctx:
+                get_ocr_backend("auto")
+            self.assertIn("tesseract", str(ctx.exception).lower())
+            with tempfile.TemporaryDirectory() as tmp:
+                make_product_image(Path(tmp) / "a.png")
+                with self.assertRaises(OcrUnavailableError):
+                    scan(tmp, expect_text="STOP")
+        with self.assertRaises(ValueError):
+            get_ocr_backend("bogus")
+
+    def test_cli_ocr_args_parse_and_no_backend_exit_2(self):
+        args = build_parser().parse_args([
+            "scan", ".", "--expect-text", "STOP,START",
+            "--expect-text", "199:59", "--forbid-text", "BrandX",
+            "--ocr-backend", "tesseract", "--ocr-lang", "eng+chi_sim",
+        ])
+        self.assertEqual(args.expect_text, ["STOP,START", "199:59"])
+        self.assertEqual(args.forbid_text, ["BrandX"])
+        self.assertEqual(args.ocr_backend, "tesseract")
+        self.assertEqual(args.ocr_lang, "eng+chi_sim")
+        from unittest import mock
+        with mock.patch("listing_image_qa.cli.scan",
+                        side_effect=OcrUnavailableError("no OCR backend available")):
+            self.assertEqual(cli_main(["scan", ".", "--expect-text", "STOP"]), 2)
+
+    def test_html_report_bbox_overlay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_product_image(Path(tmp) / "a.png")
+            report = scan(tmp, preset_name="square-800")
+            html = report.to_html()
+            match = re.search(r"data:image/jpeg;base64,([A-Za-z0-9+/=]+)", html)
+            self.assertIsNotNone(match)
+            thumb = Image.open(io.BytesIO(base64.b64decode(match.group(1)))).convert("RGB")
+            red = sum(1 for r, g, b in thumb.getdata() if r > 150 and g < 90 and b < 90)
+            self.assertGreater(red, 20)  # red bbox rectangle was drawn
 
 
 if __name__ == "__main__":
