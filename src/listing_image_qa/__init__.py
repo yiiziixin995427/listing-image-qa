@@ -3,6 +3,8 @@
 from .ocr import OcrUnavailableError, check_texts, get_ocr_backend, normalize_text
 from .core import (
     PRESETS,
+    Preset,
+    describe_preset,
     ImageResult,
     ReferenceProfile,
     ScanReport,
@@ -11,9 +13,11 @@ from .core import (
     scan_image,
 )
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 __all__ = [
     "PRESETS",
+    "Preset",
+    "describe_preset",
     "ImageResult",
     "ReferenceProfile",
     "ScanReport",
