@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "listing-image-qa"
-version = "0.1.0"
+version = "0.2.0"
 description = "QA checks for ecommerce and AI-generated product listing images: size, background, duplicates, sharpness, and product aspect/deformation drift."
 readme = "README.md"
 requires-python = ">=3.10"
