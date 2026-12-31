@@ -31,9 +31,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     scan_parser.add_argument(
         "--aspect-tolerance",
+        "--tolerance",
+        dest="aspect_tolerance",
         type=float,
         default=0.05,
-        help="Allowed relative aspect drift before warning (default 0.05 = 5%%)",
+        help="Allowed relative aspect/fill drift before warning (default 0.05 = 5%%)",
+    )
+    scan_parser.add_argument(
+        "--reference",
+        default=None,
+        help="Approved reference product image; each scanned image's foreground "
+             "aspect and fill ratio are compared against it",
     )
     scan_parser.add_argument(
         "--max-size-mb",
@@ -42,7 +50,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Override the preset file-size limit (MB)",
     )
     scan_parser.add_argument("--no-recursive", action="store_true", help="Do not scan subfolders")
-    scan_parser.add_argument("--report", help="Write a Markdown report to this path")
+    scan_parser.add_argument("--report", help="Write a report to this path (.md for Markdown, .html for HTML with thumbnails)")
     scan_parser.add_argument("--json", dest="json_path", help="Write a JSON report to this path")
     scan_parser.add_argument(
         "--fail-on-warning",
@@ -66,14 +74,19 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{name:16} {size:10} {preset.description}")
         return 0
 
-    report = scan(
-        args.path,
-        preset_name=args.preset,
-        expect_aspect=args.expect_aspect,
-        aspect_tolerance=args.aspect_tolerance,
-        max_size_mb=args.max_size_mb,
-        recursive=not args.no_recursive,
-    )
+    try:
+        report = scan(
+            args.path,
+            preset_name=args.preset,
+            expect_aspect=args.expect_aspect,
+            aspect_tolerance=args.aspect_tolerance,
+            max_size_mb=args.max_size_mb,
+            recursive=not args.no_recursive,
+            reference=args.reference,
+        )
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
 
     if not report.results:
         print(f"No images found under {args.path}", file=sys.stderr)
@@ -93,8 +106,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"DUP   {pair['a']} ~ {pair['b']} (distance {pair['distance']})")
 
     if args.report:
-        Path(args.report).write_text(report.to_markdown(), encoding="utf-8")
-        print(f"Markdown report: {args.report}")
+        if Path(args.report).suffix.lower() in {".html", ".htm"}:
+            Path(args.report).write_text(report.to_html(), encoding="utf-8")
+            print(f"HTML report: {args.report}")
+        else:
+            Path(args.report).write_text(report.to_markdown(), encoding="utf-8")
+            print(f"Markdown report: {args.report}")
     if args.json_path:
         Path(args.json_path).write_text(report.to_json(), encoding="utf-8")
         print(f"JSON report: {args.json_path}")
