@@ -14,9 +14,14 @@ catches the measurable part of that, in seconds, from the command line or CI.
 
 ## What it checks
 
-- **Exact dimensions** against presets (`square-800`, `square-1600`,
+- **Exact dimensions** against generic presets (`square-800`, `square-1600`,
   `square-2048`, `portrait-3x4` 1242×1656, `landscape-4x3` 1600×1200,
   `detail-desktop` 1464×600, `detail-mobile` 600×450, `detail-750` 750×950)
+- **Marketplace preset pack** — `amazon-main`, `ebay-main`, `etsy-main`,
+  `shopify-main`, `walmart-main` encode each platform's officially published
+  size/background/file limits (hard limits are errors, recommendations are
+  warnings). Sources checked 2026-12-31, see [docs/presets.md](docs/presets.md);
+  platform rules change, so the official page always wins
 - **File size** limits per preset (overridable)
 - **Near-white background** for marketplace main images (corner sampling)
 - **Product aspect drift / deformation** — estimates the foreground bounding
@@ -69,7 +74,11 @@ listing-image-qa scan ./detail/mobile  --preset detail-mobile
 listing-image-qa scan ./listing-images --preset square-1600 \
   --expect-text "STOP,START" --forbid-text "CompetitorBrand"
 
-# List presets
+# Marketplace presets (official limits; see docs/presets.md)
+listing-image-qa scan ./listing-images --preset walmart-main
+listing-image-qa scan ./listing-images --preset etsy-main
+
+# List presets with their rules and sources
 listing-image-qa presets
 ```
 
@@ -149,7 +158,7 @@ assumption — so treat scene-image results as a hint, not a verdict. Front and
 
 - [x] OCR spot-checks for on-product text (display readings, button labels) (v0.3.0)
 - [x] Reference-image comparison against an approved standard product shot (v0.2.0)
-- [ ] Marketplace preset packs (Amazon, Shopify, Taobao/Tmall, JD, Pinduoduo)
+- [x] Marketplace preset packs — Amazon, eBay, Etsy, Shopify, Walmart, from official help pages (v0.4.0, docs/presets.md)
 - [x] HTML report with thumbnails (v0.2.0) and bounding-box overlays (v0.3.0)
 
 ## Contributing
@@ -171,6 +180,7 @@ MIT — see [LICENSE](LICENSE).
 `listing-image-qa` 是一个电商产品图质检小工具，专门检查 AI 生成/渲染的产品图在上传前有没有“变形”：
 
 - 尺寸是否符合预设（800×800、1600×1600、2048×2048、1242×1656、1600×1200、1464×600、600×450、750×950）
+- 平台预设包：`amazon-main`、`ebay-main`、`etsy-main`、`shopify-main`、`walmart-main`，按各平台官方帮助页公布的尺寸/背景/文件上限检查（硬性上限报错、推荐值警告），依据见 docs/presets.md（2026-12-31 查证，平台规则会变，以官方页面为准）
 - 主图背景是否接近纯白
 - 产品宽高比是否偏离真实尺寸（例如真实 6.7×16.7 cm，比例 0.401），偏离超阈值就报警
 - 与已确认的参考图对比（`--reference`）：产品宽高比和填充率偏离超容差就报警
