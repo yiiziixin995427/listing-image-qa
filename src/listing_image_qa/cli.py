@@ -1,0 +1,110 @@
+"""Command line interface for listing-image-qa."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from .core import PRESETS, scan
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="listing-image-qa",
+        description="QA checks for ecommerce / AI-generated product listing images.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    scan_parser = sub.add_parser("scan", help="Scan a folder (or one image)")
+    scan_parser.add_argument("path", help="Folder or image file to scan")
+    scan_parser.add_argument(
+        "--preset",
+        choices=sorted(PRESETS),
+        help="Expected size/background preset",
+    )
+    scan_parser.add_argument(
+        "--expect-aspect",
+        type=float,
+        default=None,
+        help="Expected product width/height ratio, e.g. 0.401 for a 6.7x16.7 cm product",
+    )
+    scan_parser.add_argument(
+        "--aspect-tolerance",
+        type=float,
+        default=0.05,
+        help="Allowed relative aspect drift before warning (default 0.05 = 5%%)",
+    )
+    scan_parser.add_argument(
+        "--max-size-mb",
+        type=float,
+        default=None,
+        help="Override the preset file-size limit (MB)",
+    )
+    scan_parser.add_argument("--no-recursive", action="store_true", help="Do not scan subfolders")
+    scan_parser.add_argument("--report", help="Write a Markdown report to this path")
+    scan_parser.add_argument("--json", dest="json_path", help="Write a JSON report to this path")
+    scan_parser.add_argument(
+        "--fail-on-warning",
+        action="store_true",
+        help="Exit non-zero when warnings are present, not only errors",
+    )
+
+    presets_parser = sub.add_parser("presets", help="List built-in presets")
+    presets_parser.set_defaults(command="presets")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    if args.command == "presets":
+        for name in sorted(PRESETS):
+            preset = PRESETS[name]
+            size = f"{preset.width}x{preset.height}" if preset.width else "any size"
+            print(f"{name:16} {size:10} {preset.description}")
+        return 0
+
+    report = scan(
+        args.path,
+        preset_name=args.preset,
+        expect_aspect=args.expect_aspect,
+        aspect_tolerance=args.aspect_tolerance,
+        max_size_mb=args.max_size_mb,
+        recursive=not args.no_recursive,
+    )
+
+    if not report.results:
+        print(f"No images found under {args.path}", file=sys.stderr)
+        return 2
+
+    print(
+        f"Scanned {len(report.results)} image(s): "
+        f"{report.error_count} error(s), {report.warning_count} warning(s), "
+        f"{len(report.duplicate_pairs)} near-duplicate pair(s)."
+    )
+    for result in report.results:
+        for message in result.errors:
+            print(f"ERROR {result.path}: {message}")
+        for message in result.warnings:
+            print(f"WARN  {result.path}: {message}")
+    for pair in report.duplicate_pairs:
+        print(f"DUP   {pair['a']} ~ {pair['b']} (distance {pair['distance']})")
+
+    if args.report:
+        Path(args.report).write_text(report.to_markdown(), encoding="utf-8")
+        print(f"Markdown report: {args.report}")
+    if args.json_path:
+        Path(args.json_path).write_text(report.to_json(), encoding="utf-8")
+        print(f"JSON report: {args.json_path}")
+
+    if report.error_count:
+        return 1
+    if args.fail_on_warning and (report.warning_count or report.duplicate_pairs):
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
