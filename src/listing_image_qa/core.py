@@ -9,6 +9,9 @@ products on white-background shots.
 
 from __future__ import annotations
 
+import base64
+import html
+import io
 import json
 import math
 from dataclasses import asdict, dataclass, field
@@ -55,6 +58,18 @@ PRESETS: dict[str, Preset] = {
         "detail-750", 750, 950, 5.0, False,
         "750x950 detail-page slice",
     ),
+    "square-800": Preset(
+        "square-800", 800, 800, 5.0, False,
+        "800x800 square listing image (generic size)",
+    ),
+    "portrait-3x4": Preset(
+        "portrait-3x4", 1242, 1656, 10.0, False,
+        "1242x1656 portrait 3:4 image (generic size)",
+    ),
+    "landscape-4x3": Preset(
+        "landscape-4x3", 1600, 1200, 10.0, False,
+        "1600x1200 landscape 4:3 image (generic size)",
+    ),
 }
 
 
@@ -76,11 +91,24 @@ class ImageResult:
 
 
 @dataclass
+class ReferenceProfile:
+    """Foreground measurements taken from an approved reference image."""
+
+    path: str
+    width: int
+    height: int
+    foreground_bbox: list[int]
+    foreground_aspect_w_h: float
+    foreground_fill_ratio: float
+
+
+@dataclass
 class ScanReport:
     root: str
     preset: Optional[str]
     results: list[ImageResult]
     duplicate_pairs: list[dict] = field(default_factory=list)
+    reference: Optional[dict] = None
 
     @property
     def error_count(self) -> int:
@@ -102,6 +130,7 @@ class ScanReport:
             },
             "images": [asdict(r) for r in self.results],
             "duplicate_pairs": self.duplicate_pairs,
+            "reference": self.reference,
         }
 
     def to_json(self) -> str:
@@ -117,6 +146,14 @@ class ScanReport:
             f"- Errors: {self.error_count}",
             f"- Warnings: {self.warning_count}",
             f"- Near-duplicate pairs: {len(self.duplicate_pairs)}",
+        ]
+        if self.reference:
+            lines.append(
+                f"- Reference: `{Path(self.reference['path']).name}` "
+                f"(product aspect {self.reference['foreground_aspect_w_h']:.3f}, "
+                f"fill ratio {self.reference['foreground_fill_ratio']:.1%})"
+            )
+        lines += [
             "",
             "| Image | Size | File | Status | Notes |",
             "| --- | --- | --- | --- | --- |",
@@ -138,6 +175,84 @@ class ScanReport:
                 )
         lines.append("")
         return "\n".join(lines)
+
+    def to_html(self, thumbnail_size: int = 160) -> str:
+        """Single-file HTML report with embedded base64 thumbnails."""
+        def thumb(path: str) -> str:
+            try:
+                with Image.open(path) as image:
+                    image = image.convert("RGB")
+                    image.thumbnail((thumbnail_size, thumbnail_size), Image.LANCZOS)
+                    buffer = io.BytesIO()
+                    image.save(buffer, format="JPEG", quality=70)
+                encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+                return f'<img src="data:image/jpeg;base64,{encoded}" alt="">'
+            except Exception:
+                return '<span class="no-thumb">no preview</span>'
+
+        rows = []
+        for r in self.results:
+            status = "OK" if r.ok and not r.warnings else ("ERROR" if r.errors else "WARN")
+            notes = "; ".join(r.errors + r.warnings) or "-"
+            metrics = ", ".join(f"{k}={v}" for k, v in r.metrics.items()) or "-"
+            rows.append(
+                "<tr>"
+                f"<td>{thumb(r.path)}</td>"
+                f"<td><code>{html.escape(Path(r.path).name)}</code><br>"
+                f"{r.width}x{r.height} · {r.size_bytes / 1024:.0f} KB</td>"
+                f'<td class="status-{status.lower()}">{status}</td>'
+                f"<td>{html.escape(notes)}<br><small>{html.escape(metrics)}</small></td>"
+                "</tr>"
+            )
+        duplicates = ""
+        if self.duplicate_pairs:
+            items = "".join(
+                f"<li><code>{html.escape(Path(p['a']).name)}</code> ~ "
+                f"<code>{html.escape(Path(p['b']).name)}</code> "
+                f"(hash distance {p['distance']})</li>"
+                for p in self.duplicate_pairs
+            )
+            duplicates = f"<h2>Near duplicates</h2><ul>{items}</ul>"
+        reference = ""
+        if self.reference:
+            reference = (
+                f"<li>Reference: <code>{html.escape(Path(self.reference['path']).name)}</code> "
+                f"(product aspect {self.reference['foreground_aspect_w_h']:.3f}, "
+                f"fill ratio {self.reference['foreground_fill_ratio']:.1%})</li>"
+            )
+        return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Listing Image QA Report</title>
+<style>
+body {{ font-family: system-ui, sans-serif; margin: 2rem; color: #1a1a1a; }}
+table {{ border-collapse: collapse; width: 100%; }}
+th, td {{ border: 1px solid #ddd; padding: 0.5rem; text-align: left; vertical-align: top; }}
+img {{ max-width: {thumbnail_size}px; max-height: {thumbnail_size}px; display: block; }}
+.status-ok {{ color: #137333; font-weight: 600; }}
+.status-warn {{ color: #b06000; font-weight: 600; }}
+.status-error {{ color: #b3261e; font-weight: 600; }}
+small {{ color: #555; }}
+</style>
+</head>
+<body>
+<h1>Listing Image QA Report</h1>
+<ul>
+<li>Root: <code>{html.escape(self.root)}</code></li>
+<li>Preset: <code>{html.escape(self.preset or 'none')}</code></li>
+<li>Images: {len(self.results)} · Errors: {self.error_count} ·
+Warnings: {self.warning_count} · Near-duplicate pairs: {len(self.duplicate_pairs)}</li>
+{reference}
+</ul>
+<table>
+<tr><th>Preview</th><th>Image</th><th>Status</th><th>Notes / metrics</th></tr>
+{''.join(rows)}
+</table>
+{duplicates}
+</body>
+</html>
+"""
 
 
 def average_hash(image: Image.Image, hash_size: int = 8) -> int:
@@ -233,6 +348,38 @@ def iter_image_files(root: Path, recursive: bool = True) -> Iterable[Path]:
             yield path
 
 
+def measure_reference(path: str | Path) -> ReferenceProfile:
+    """Measure the foreground bounding box of an approved reference image.
+
+    Raises ValueError when the image cannot be read or has no foreground
+    (e.g. a blank white image), because such a reference cannot be compared.
+    """
+    ref_path = Path(path)
+    try:
+        with Image.open(ref_path) as image:
+            image.load()
+            width, height = image.size
+            bbox = foreground_bbox(image)
+    except Exception as exc:
+        raise ValueError(f"cannot read reference image {ref_path}: {exc}") from exc
+    if bbox is None:
+        raise ValueError(
+            f"reference image {ref_path} looks blank / no foreground found; "
+            "use an approved product shot on a light background"
+        )
+    bw = bbox[2] - bbox[0]
+    bh = bbox[3] - bbox[1]
+    return ReferenceProfile(
+        path=str(ref_path),
+        width=width,
+        height=height,
+        foreground_bbox=list(bbox),
+        foreground_aspect_w_h=round(bw / bh, 4) if bh else 0.0,
+        foreground_fill_ratio=round((bw * bh) / (width * height), 4) if width and height else 0.0,
+    )
+
+
+
 def scan_image(
     path: Path,
     preset: Optional[Preset] = None,
@@ -240,6 +387,7 @@ def scan_image(
     aspect_tolerance: float = 0.05,
     max_size_mb: Optional[float] = None,
     white_threshold: float = 18.0,
+    reference: Optional[ReferenceProfile] = None,
 ) -> tuple[ImageResult, Optional[int]]:
     result = ImageResult(path=str(path), size_bytes=path.stat().st_size)
     try:
@@ -289,6 +437,26 @@ def scan_image(
                             f"product aspect {aspect:.3f} drifts {drift:.1%} from "
                             f"expected {expect_aspect:.3f} (possible deformation)"
                         )
+                if reference is not None:
+                    ref_aspect = reference.foreground_aspect_w_h
+                    if ref_aspect > 0:
+                        ref_drift = abs(aspect - ref_aspect) / ref_aspect
+                        result.metrics["reference_aspect_drift"] = round(ref_drift, 4)
+                        if ref_drift > aspect_tolerance:
+                            result.warnings.append(
+                                f"product aspect {aspect:.3f} drifts {ref_drift:.1%} from "
+                                f"reference {ref_aspect:.3f} (possible deformation)"
+                            )
+                    fill = result.metrics["foreground_fill_ratio"]
+                    ref_fill = reference.foreground_fill_ratio
+                    if ref_fill > 0:
+                        fill_drift = abs(fill - ref_fill) / ref_fill
+                        result.metrics["reference_fill_drift"] = round(fill_drift, 4)
+                        if fill_drift > aspect_tolerance:
+                            result.warnings.append(
+                                f"foreground fill {fill:.1%} drifts {fill_drift:.1%} from "
+                                f"reference {ref_fill:.1%} (different framing or scale)"
+                            )
 
             result.metrics["sharpness"] = round(sharpness_estimate(image), 2)
             return result, average_hash(image)
@@ -305,6 +473,7 @@ def scan(
     max_size_mb: Optional[float] = None,
     recursive: bool = True,
     duplicate_distance: int = 5,
+    reference: str | Path | ReferenceProfile | None = None,
 ) -> ScanReport:
     root_path = Path(root)
     preset = PRESETS.get(preset_name) if preset_name else None
@@ -312,6 +481,11 @@ def scan(
         raise ValueError(
             f"unknown preset {preset_name!r}; choose from {', '.join(sorted(PRESETS))}"
         )
+    reference_profile = (
+        reference if isinstance(reference, ReferenceProfile)
+        else measure_reference(reference) if reference is not None
+        else None
+    )
     results: list[ImageResult] = []
     hashes: list[tuple[str, int]] = []
     for path in iter_image_files(root_path, recursive=recursive):
@@ -321,6 +495,7 @@ def scan(
             expect_aspect=expect_aspect,
             aspect_tolerance=aspect_tolerance,
             max_size_mb=max_size_mb,
+            reference=reference_profile,
         )
         results.append(result)
         if ahash is not None:
@@ -339,4 +514,5 @@ def scan(
         preset=preset_name,
         results=results,
         duplicate_pairs=duplicate_pairs,
+        reference=asdict(reference_profile) if reference_profile else None,
     )
