@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "listing-image-qa"
+version = "0.1.0"
+description = "QA checks for ecommerce and AI-generated product listing images: size, background, duplicates, sharpness, and product aspect/deformation drift."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Yi" }]
+keywords = ["ecommerce", "product-images", "qa", "ai-generated-images", "amazon", "listing"]
+dependencies = ["Pillow>=10.0"]
+
+[project.scripts]
+listing-image-qa = "listing_image_qa.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/yiiziixin995427/listing-image-qa"
+
+[tool.setuptools.packages.find]
+where = ["src"]
