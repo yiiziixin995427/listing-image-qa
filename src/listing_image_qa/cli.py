@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from .core import PRESETS, scan
+from .core import PRESETS, describe_preset, scan
 from .ocr import OcrUnavailableError
 
 
@@ -22,7 +22,7 @@ def build_parser() -> argparse.ArgumentParser:
     scan_parser.add_argument(
         "--preset",
         choices=sorted(PRESETS),
-        help="Expected size/background preset",
+        help="Size/background preset (run `listing-image-qa presets` to list them)",
     )
     scan_parser.add_argument(
         "--expect-aspect",
@@ -87,7 +87,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Exit non-zero when warnings are present, not only errors",
     )
 
-    presets_parser = sub.add_parser("presets", help="List built-in presets")
+    presets_parser = sub.add_parser("presets", help="List built-in presets and their rules")
     presets_parser.set_defaults(command="presets")
     return parser
 
@@ -99,8 +99,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "presets":
         for name in sorted(PRESETS):
             preset = PRESETS[name]
-            size = f"{preset.width}x{preset.height}" if preset.width else "any size"
-            print(f"{name:16} {size:10} {preset.description}")
+            print(f"{name}")
+            print(f"  rules: {describe_preset(preset)}")
+            print(f"  {preset.description}")
+            if preset.source_url:
+                print(f"  source: {preset.source_url}")
+        print()
+        print("Marketplace numbers verified 2026-12-31; see docs/presets.md.")
+        print("Platform rules change - the official page always wins.")
         return 0
 
     try:
