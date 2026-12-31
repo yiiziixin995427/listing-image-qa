@@ -1,4 +1,26 @@
-# Example report
+# Example reports
+
+## Try it with synthetic samples (v0.2.0)
+
+```bash
+python examples/make_sample_images.py sample-images
+listing-image-qa scan sample-images --preset square-800 \
+  --reference sample-images/reference.png --report report.html
+```
+
+Actual output:
+
+```text
+Scanned 5 image(s): 1 error(s), 2 warning(s), 6 near-duplicate pair(s).
+WARN  sample-images/deformed.png: product aspect 0.667 drifts 99.5% from reference 0.334 (possible deformation)
+WARN  sample-images/deformed.png: foreground fill 37.7% drifts 99.5% from reference 18.9% (different framing or scale)
+ERROR sample-images/wrong-size.png: expected 800x800, got 600x600
+```
+
+(The synthetic samples look alike, so several near-duplicate pairs are
+expected. Open `report.html` to see the embedded thumbnails.)
+
+## Markdown report
 
 Generated with:
 
