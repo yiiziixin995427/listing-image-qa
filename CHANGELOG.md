@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.0 — 2026-12-31
+
+- OCR on-product text checks: `--expect-text "STOP,START"` (repeatable,
+  comma-separated) warns when expected button/display text is missing from
+  an image, and `--forbid-text` warns when forbidden words appear. Matching
+  is case-insensitive and ignores spacing/punctuation, so `199:59` matches
+  OCR output `199 59`. Reports include the recognized-text summary.
+- Pluggable optional OCR backends: auto-detects the `tesseract` CLI
+  (`--ocr-lang`, default `eng`), or `rapidocr-onnxruntime` via the new
+  optional extra `pip install "listing-image-qa[ocr]"`. Core install still
+  needs only Pillow; with no backend available the tool exits with clear
+  install instructions instead of silently skipping. Python API:
+  `scan(..., expect_text=..., forbid_text=..., ocr=<callable>)`.
+- HTML report thumbnails now overlay the measured foreground bounding box.
+- Sample generator adds `text-labels.png` (STOP/START) for OCR demos.
+- Test suite expanded from 13 to 20 tests.
+
 ## 0.2.0 — 2026-12-31
 
 - Reference-image comparison: `--reference <image>` measures an approved
