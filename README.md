@@ -1,5 +1,8 @@
 # listing-image-qa
 
+![License: MIT](https://img.shields.io/badge/license-MIT-green)
+![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
+
 QA checks for ecommerce and AI-generated product listing images — before you
 upload them to Amazon, Shopify, Taobao, or a detail-page builder.
 
@@ -11,16 +14,21 @@ catches the measurable part of that, in seconds, from the command line or CI.
 
 ## What it checks
 
-- **Exact dimensions** against presets (`square-1600`, `square-2048`,
+- **Exact dimensions** against presets (`square-800`, `square-1600`,
+  `square-2048`, `portrait-3x4` 1242×1656, `landscape-4x3` 1600×1200,
   `detail-desktop` 1464×600, `detail-mobile` 600×450, `detail-750` 750×950)
 - **File size** limits per preset (overridable)
 - **Near-white background** for marketplace main images (corner sampling)
 - **Product aspect drift / deformation** — estimates the foreground bounding
   box on light backgrounds and compares its width/height ratio with the real
   product ratio you provide, e.g. `--expect-aspect 0.401` for 6.7×16.7 cm
+- **Reference-image comparison** — `--reference approved.png` measures the
+  approved shot's product aspect and fill ratio, then warns when a scanned
+  image drifts beyond `--tolerance` (default 5%)
 - **Near-duplicate images** via average perceptual hash
 - **Sharpness estimate** and foreground fill ratio, reported as metrics
-- **Markdown + JSON reports**, and a non-zero exit code for CI
+- **Markdown, JSON, and single-file HTML reports** (HTML embeds thumbnails),
+  and a non-zero exit code for CI
 
 ## Install
 
@@ -44,6 +52,10 @@ listing-image-qa scan ./listing-images --preset square-1600 --report report.md
 listing-image-qa scan ./white-background --preset amazon-main \
   --expect-aspect 0.401 --aspect-tolerance 0.05 --json report.json
 
+# Compare against an approved reference shot + HTML report with thumbnails
+listing-image-qa scan ./listing-images --preset square-1600 \
+  --reference ./approved/main.png --tolerance 0.05 --report report.html
+
 # Desktop + mobile detail modules
 listing-image-qa scan ./detail/desktop --preset detail-desktop
 listing-image-qa scan ./detail/mobile  --preset detail-mobile
@@ -61,6 +73,14 @@ WARN  scene-front.jpg: product aspect 0.312 drifts 22.2% from expected 0.401 (po
 
 Use `--fail-on-warning` in CI if warnings should block a release.
 
+No images handy? Generate synthetic samples and try it in a minute:
+
+```bash
+python examples/make_sample_images.py sample-images
+listing-image-qa scan sample-images --preset square-800 \
+  --reference sample-images/reference.png --report report.html
+```
+
 ## Python API
 
 ```python
@@ -69,6 +89,10 @@ from listing_image_qa import scan
 report = scan("./listing-images", preset_name="square-1600", expect_aspect=0.401)
 print(report.error_count, report.warning_count)
 print(report.to_markdown())
+
+# Or compare against an approved reference image:
+report = scan("./listing-images", reference="./approved/main.png")
+open("report.html", "w").write(report.to_html())
 ```
 
 ## How the deformation check works
@@ -83,9 +107,9 @@ assumption — so treat scene-image results as a hint, not a verdict. Front and
 ## Roadmap
 
 - [ ] OCR spot-checks for on-product text (e.g. display readings, button labels)
-- [ ] Reference-image comparison against an approved standard product shot
+- [x] Reference-image comparison against an approved standard product shot (v0.2.0)
 - [ ] Marketplace preset packs (Amazon, Shopify, Taobao/Tmall, JD, Pinduoduo)
-- [ ] HTML report with thumbnails and bounding-box overlays
+- [x] HTML report with thumbnails (v0.2.0); bounding-box overlays still to do
 
 ## Contributing
 
@@ -105,9 +129,10 @@ MIT — see [LICENSE](LICENSE).
 
 `listing-image-qa` 是一个电商产品图质检小工具，专门检查 AI 生成/渲染的产品图在上传前有没有“变形”：
 
-- 尺寸是否符合预设（1600×1600、2048×2048、1464×600、600×450、750×950）
+- 尺寸是否符合预设（800×800、1600×1600、2048×2048、1242×1656、1600×1200、1464×600、600×450、750×950）
 - 主图背景是否接近纯白
 - 产品宽高比是否偏离真实尺寸（例如真实 6.7×16.7 cm，比例 0.401），偏离超阈值就报警
-- 是否有近重复图片、文件是否超限，并生成 Markdown / JSON 报告
+- 与已确认的参考图对比（`--reference`）：产品宽高比和填充率偏离超容差就报警
+- 是否有近重复图片、文件是否超限，并生成 Markdown / JSON / 带缩略图的 HTML 报告
 
 适合在批量出图后、交付或上架前跑一遍，也能接进 CI。
