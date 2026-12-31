@@ -27,12 +27,41 @@ IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
 
 @dataclass(frozen=True)
 class Preset:
+    """A size/background rule set.
+
+    ``width``/``height`` are an exact-size requirement (the original v0.1
+    behaviour). The marketplace fields added in v0.4 express the range-style
+    rules platforms actually publish: minimum/maximum sides are errors,
+    ``warn_*`` thresholds are recommendations and only warn. See
+    docs/presets.md for the official source behind every marketplace number.
+    """
+
     name: str
     width: Optional[int] = None
     height: Optional[int] = None
     max_size_mb: Optional[float] = None
     white_background: bool = False
     description: str = ""
+    # Hard limits (errors).
+    min_width: Optional[int] = None
+    min_height: Optional[int] = None
+    min_longest: Optional[int] = None
+    max_width: Optional[int] = None
+    max_height: Optional[int] = None
+    max_longest: Optional[int] = None
+    max_megapixels: Optional[float] = None
+    # Aspect ratio (width/height) range; error or warning per aspect_is_error.
+    aspect_min: Optional[float] = None
+    aspect_max: Optional[float] = None
+    aspect_is_error: bool = False
+    # Recommendations (warnings only).
+    warn_min_width: Optional[int] = None
+    warn_min_height: Optional[int] = None
+    warn_min_longest: Optional[int] = None
+    warn_size_mb: Optional[float] = None
+    recommended_square: Optional[int] = None
+    # Official source for marketplace presets (see docs/presets.md).
+    source_url: str = ""
 
 
 PRESETS: dict[str, Preset] = {
@@ -44,9 +73,46 @@ PRESETS: dict[str, Preset] = {
         "square-2048", 2048, 2048, 15.0, False,
         "2048x2048 square listing/detail image",
     ),
+    # Marketplace preset pack (v0.4). Numbers verified against each
+    # platform's official help pages on 2026-12-31; see docs/presets.md.
     "amazon-main": Preset(
-        "amazon-main", None, None, 10.0, True,
-        "Marketplace main image: near-white background (size checked loosely)",
+        "amazon-main", None, None, None, True,
+        "Amazon main image: pure-white background, longest side 500-10000 px "
+        "(1000+ recommended for zoom)",
+        min_longest=500, max_longest=10000, warn_min_longest=1000,
+        source_url="https://sellercentral.amazon.com/help/hub/reference/external/1881",
+    ),
+    "ebay-main": Preset(
+        "ebay-main", None, None, 12.0, False,
+        "eBay listing photo: at least 500x500 px, about 1600x1600 recommended, "
+        "max 12 MB (white/neutral background recommended, not required)",
+        min_width=500, min_height=500, warn_min_longest=1600,
+        source_url="https://www.ebay.com/help/ebay/blows/chunks?id=4148",
+    ),
+    "etsy-main": Preset(
+        "etsy-main", None, None, None, False,
+        "Etsy listing photo: 2000+ px on both sides recommended, first photo "
+        "at least 635 px and landscape or square, files over 1 MB may not upload",
+        aspect_min=1.0, aspect_is_error=False,
+        warn_min_width=2000, warn_min_height=2000, warn_size_mb=1.0,
+        source_url="https://help.etsy.com/hc/en-us/articles/115015663347-Requirements-and-Best-Practices-for-Images-in-Your-Etsy-Shop",
+    ),
+    "shopify-main": Preset(
+        "shopify-main", None, None, 20.0, False,
+        "Shopify product image: up to 5000x5000 px / 25 MP, under 20 MB, "
+        "2048x2048 usually displays best for square images",
+        max_width=5000, max_height=5000, max_megapixels=25.0,
+        recommended_square=2048,
+        source_url="https://help.shopify.com/en/manual/products/product-media/product-media-types",
+    ),
+    "walmart-main": Preset(
+        "walmart-main", None, None, 5.0, True,
+        "Walmart main image: seamless white, square 1:1, 2200x2200 px "
+        "(1500x1500 minimum for zoom), max 5 MB",
+        min_width=1500, min_height=1500,
+        aspect_min=0.99, aspect_max=1.01, aspect_is_error=True,
+        warn_min_width=2200, warn_min_height=2200,
+        source_url="https://marketplacelearn.walmart.com/guides/Item%20setup/Item%20content,%20imagery%20and%20media/Product-detail-page:-Image-guidelines-&-requirements",
     ),
     "detail-desktop": Preset(
         "detail-desktop", 1464, 600, 5.0, False,
@@ -73,6 +139,40 @@ PRESETS: dict[str, Preset] = {
         "1600x1200 landscape 4:3 image (generic size)",
     ),
 }
+
+
+def describe_preset(preset: Preset) -> str:
+    """One-line human summary of a preset's rules (for `presets` command)."""
+    parts: list[str] = []
+    if preset.width and preset.height:
+        parts.append(f"exactly {preset.width}x{preset.height}")
+    if preset.min_width or preset.min_height:
+        parts.append(f"min {preset.min_width or 0}x{preset.min_height or 0}")
+    if preset.min_longest:
+        parts.append(f"longest side >= {preset.min_longest}")
+    if preset.max_longest:
+        parts.append(f"longest side <= {preset.max_longest}")
+    if preset.max_width or preset.max_height:
+        parts.append(f"max {preset.max_width or 0}x{preset.max_height or 0}")
+    if preset.max_megapixels:
+        parts.append(f"<= {preset.max_megapixels:g} MP")
+    if preset.aspect_min is not None or preset.aspect_max is not None:
+        lo = f"{preset.aspect_min:g}" if preset.aspect_min is not None else "0"
+        hi = f"{preset.aspect_max:g}" if preset.aspect_max is not None else "inf"
+        parts.append(f"aspect {lo}-{hi}")
+    if preset.white_background:
+        parts.append("near-white background")
+    if preset.max_size_mb:
+        parts.append(f"<= {preset.max_size_mb:g} MB")
+    if preset.warn_min_longest:
+        parts.append(f"recommend longest side >= {preset.warn_min_longest}")
+    if preset.warn_min_width or preset.warn_min_height:
+        parts.append(
+            f"recommend >= {preset.warn_min_width or 0}x{preset.warn_min_height or 0}"
+        )
+    if preset.recommended_square:
+        parts.append(f"square {preset.recommended_square}x{preset.recommended_square} displays best")
+    return "; ".join(parts) if parts else "no size rules"
 
 
 @dataclass
@@ -420,11 +520,99 @@ def scan_image(
                         f"got {result.width}x{result.height}"
                     )
 
+            if preset:
+                longest = max(result.width, result.height)
+                if preset.min_width and result.width < preset.min_width:
+                    result.errors.append(
+                        f"width {result.width} is below minimum {preset.min_width}"
+                    )
+                if preset.min_height and result.height < preset.min_height:
+                    result.errors.append(
+                        f"height {result.height} is below minimum {preset.min_height}"
+                    )
+                if preset.min_longest and longest < preset.min_longest:
+                    result.errors.append(
+                        f"longest side {longest} is below minimum {preset.min_longest}"
+                    )
+                if preset.max_width and result.width > preset.max_width:
+                    result.errors.append(
+                        f"width {result.width} exceeds maximum {preset.max_width}"
+                    )
+                if preset.max_height and result.height > preset.max_height:
+                    result.errors.append(
+                        f"height {result.height} exceeds maximum {preset.max_height}"
+                    )
+                if preset.max_longest and longest > preset.max_longest:
+                    result.errors.append(
+                        f"longest side {longest} exceeds maximum {preset.max_longest}"
+                    )
+                if preset.max_megapixels:
+                    megapixels = result.width * result.height / 1_000_000
+                    if megapixels > preset.max_megapixels:
+                        result.errors.append(
+                            f"image is {megapixels:.1f} MP, over "
+                            f"{preset.max_megapixels:g} MP limit"
+                        )
+                if result.height and (
+                    preset.aspect_min is not None or preset.aspect_max is not None
+                ):
+                    image_aspect = result.width / result.height
+                    too_narrow = (
+                        preset.aspect_min is not None
+                        and image_aspect < preset.aspect_min
+                    )
+                    too_wide = (
+                        preset.aspect_max is not None
+                        and image_aspect > preset.aspect_max
+                    )
+                    if too_narrow or too_wide:
+                        lo = preset.aspect_min if preset.aspect_min is not None else 0
+                        hi = preset.aspect_max if preset.aspect_max is not None else float("inf")
+                        message = (
+                            f"image aspect {image_aspect:.3f} is outside "
+                            f"preset range {lo:g}-{hi:g}"
+                        )
+                        if preset.aspect_is_error:
+                            result.errors.append(message)
+                        else:
+                            result.warnings.append(message)
+                if preset.warn_min_width and result.width < preset.warn_min_width:
+                    result.warnings.append(
+                        f"width {result.width} is below recommended "
+                        f"{preset.warn_min_width}"
+                    )
+                if preset.warn_min_height and result.height < preset.warn_min_height:
+                    result.warnings.append(
+                        f"height {result.height} is below recommended "
+                        f"{preset.warn_min_height}"
+                    )
+                if preset.warn_min_longest and longest < preset.warn_min_longest:
+                    result.warnings.append(
+                        f"longest side {longest} is below recommended "
+                        f"{preset.warn_min_longest}"
+                    )
+                if (
+                    preset.recommended_square
+                    and result.width == result.height
+                    and result.width < preset.recommended_square
+                ):
+                    result.warnings.append(
+                        f"square image is {result.width}x{result.height}; "
+                        f"{preset.recommended_square}x{preset.recommended_square} "
+                        "usually displays best"
+                    )
+
             limit_mb = max_size_mb if max_size_mb is not None else (preset.max_size_mb if preset else None)
             if limit_mb is not None and result.size_bytes > limit_mb * 1024 * 1024:
                 result.errors.append(
                     f"file is {result.size_bytes / 1024 / 1024:.2f} MB, over {limit_mb} MB limit"
                 )
+            if preset and preset.warn_size_mb and max_size_mb is None:
+                if result.size_bytes > preset.warn_size_mb * 1024 * 1024:
+                    result.warnings.append(
+                        f"file is {result.size_bytes / 1024 / 1024:.2f} MB; files over "
+                        f"{preset.warn_size_mb:g} MB may not finish uploading"
+                    )
 
             whiteness = corner_whiteness(image)
             result.metrics["corner_whiteness_distance"] = round(whiteness, 2)
