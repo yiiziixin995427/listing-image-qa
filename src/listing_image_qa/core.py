@@ -18,7 +18,9 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Iterable, Optional
 
-from PIL import Image, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter
+
+from .ocr import OcrFunction, check_texts, get_ocr_backend, parse_text_list
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
 
@@ -178,11 +180,22 @@ class ScanReport:
 
     def to_html(self, thumbnail_size: int = 160) -> str:
         """Single-file HTML report with embedded base64 thumbnails."""
-        def thumb(path: str) -> str:
+        def thumb(result: ImageResult) -> str:
             try:
-                with Image.open(path) as image:
+                with Image.open(result.path) as image:
                     image = image.convert("RGB")
+                    orig_w, orig_h = image.size
                     image.thumbnail((thumbnail_size, thumbnail_size), Image.LANCZOS)
+                    bbox = result.metrics.get("foreground_bbox")
+                    if bbox and orig_w and orig_h:
+                        scale_x = image.width / orig_w
+                        scale_y = image.height / orig_h
+                        draw = ImageDraw.Draw(image)
+                        draw.rectangle(
+                            [bbox[0] * scale_x, bbox[1] * scale_y,
+                             bbox[2] * scale_x, bbox[3] * scale_y],
+                            outline=(220, 30, 30), width=2,
+                        )
                     buffer = io.BytesIO()
                     image.save(buffer, format="JPEG", quality=70)
                 encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
@@ -197,7 +210,7 @@ class ScanReport:
             metrics = ", ".join(f"{k}={v}" for k, v in r.metrics.items()) or "-"
             rows.append(
                 "<tr>"
-                f"<td>{thumb(r.path)}</td>"
+                f"<td>{thumb(r)}</td>"
                 f"<td><code>{html.escape(Path(r.path).name)}</code><br>"
                 f"{r.width}x{r.height} · {r.size_bytes / 1024:.0f} KB</td>"
                 f'<td class="status-{status.lower()}">{status}</td>'
@@ -388,6 +401,9 @@ def scan_image(
     max_size_mb: Optional[float] = None,
     white_threshold: float = 18.0,
     reference: Optional[ReferenceProfile] = None,
+    expect_text: Optional[list[str]] = None,
+    forbid_text: Optional[list[str]] = None,
+    ocr: Optional[OcrFunction] = None,
 ) -> tuple[ImageResult, Optional[int]]:
     result = ImageResult(path=str(path), size_bytes=path.stat().st_size)
     try:
@@ -459,7 +475,30 @@ def scan_image(
                             )
 
             result.metrics["sharpness"] = round(sharpness_estimate(image), 2)
-            return result, average_hash(image)
+            ahash = average_hash(image)
+        if ocr is not None and (expect_text or forbid_text):
+            try:
+                ocr_text = ocr(path) or ""
+            except Exception as exc:
+                result.warnings.append(f"OCR failed: {exc}")
+            else:
+                summary = " ".join(ocr_text.split())[:200]
+                result.metrics["ocr_text"] = summary
+                missing, found_forbidden = check_texts(
+                    ocr_text, expect_text, forbid_text
+                )
+                if missing:
+                    result.metrics["ocr_missing_text"] = missing
+                    for term in missing:
+                        result.warnings.append(
+                            f"expected text not found: {term!r} "
+                            f"(OCR read: {summary!r})"
+                        )
+                if found_forbidden:
+                    result.metrics["ocr_forbidden_text"] = found_forbidden
+                    for term in found_forbidden:
+                        result.warnings.append(f"forbidden text found: {term!r}")
+        return result, ahash
     except Exception as exc:  # unreadable / corrupt image
         result.errors.append(f"cannot read image: {exc}")
         return result, None
@@ -474,7 +513,21 @@ def scan(
     recursive: bool = True,
     duplicate_distance: int = 5,
     reference: str | Path | ReferenceProfile | None = None,
+    expect_text=None,
+    forbid_text=None,
+    ocr: Optional[OcrFunction] = None,
+    ocr_backend: str = "auto",
+    ocr_lang: str = "eng",
 ) -> ScanReport:
+    """Scan images; optionally OCR-check on-product text.
+
+    ``expect_text`` / ``forbid_text`` accept a comma-separated string or an
+    iterable of strings. When either is given, an OCR backend is resolved
+    (``ocr_backend``: auto/tesseract/rapidocr) unless a custom ``ocr``
+    callable ``ocr(path) -> str`` is injected. Raises
+    :class:`listing_image_qa.ocr.OcrUnavailableError` when no backend is
+    available, rather than silently skipping the text check.
+    """
     root_path = Path(root)
     preset = PRESETS.get(preset_name) if preset_name else None
     if preset_name and preset is None:
@@ -486,6 +539,11 @@ def scan(
         else measure_reference(reference) if reference is not None
         else None
     )
+    expect_terms = parse_text_list(expect_text)
+    forbid_terms = parse_text_list(forbid_text)
+    ocr_fn = ocr
+    if (expect_terms or forbid_terms) and ocr_fn is None:
+        ocr_fn = get_ocr_backend(ocr_backend, lang=ocr_lang)
     results: list[ImageResult] = []
     hashes: list[tuple[str, int]] = []
     for path in iter_image_files(root_path, recursive=recursive):
@@ -496,6 +554,9 @@ def scan(
             aspect_tolerance=aspect_tolerance,
             max_size_mb=max_size_mb,
             reference=reference_profile,
+            expect_text=expect_terms,
+            forbid_text=forbid_terms,
+            ocr=ocr_fn,
         )
         results.append(result)
         if ahash is not None:
