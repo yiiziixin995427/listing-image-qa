@@ -25,9 +25,13 @@ catches the measurable part of that, in seconds, from the command line or CI.
 - **Reference-image comparison** — `--reference approved.png` measures the
   approved shot's product aspect and fill ratio, then warns when a scanned
   image drifts beyond `--tolerance` (default 5%)
+- **On-product text (OCR)** — `--expect-text "STOP,START"` warns when button
+  or display text is missing/garbled in a generated image, `--forbid-text`
+  warns when forbidden words appear (see OCR section below)
 - **Near-duplicate images** via average perceptual hash
 - **Sharpness estimate** and foreground fill ratio, reported as metrics
-- **Markdown, JSON, and single-file HTML reports** (HTML embeds thumbnails),
+- **Markdown, JSON, and single-file HTML reports** (HTML embeds thumbnails
+  with the measured product bounding box overlaid),
   and a non-zero exit code for CI
 
 ## Install
@@ -40,7 +44,8 @@ cd listing-image-qa
 pip install -e .
 ```
 
-Requires Python 3.10+ and Pillow.
+Requires Python 3.10+ and Pillow. OCR text checks need one optional backend
+(see below); everything else works without it.
 
 ## Usage
 
@@ -60,9 +65,41 @@ listing-image-qa scan ./listing-images --preset square-1600 \
 listing-image-qa scan ./detail/desktop --preset detail-desktop
 listing-image-qa scan ./detail/mobile  --preset detail-mobile
 
+# Check on-product text via OCR: STOP and START must be readable
+listing-image-qa scan ./listing-images --preset square-1600 \
+  --expect-text "STOP,START" --forbid-text "CompetitorBrand"
+
 # List presets
 listing-image-qa presets
 ```
+
+## OCR text checks
+
+AI-generated product images love to garble button labels and display
+readings. `--expect-text` OCRs each image and warns when an expected word is
+missing (the warning includes what OCR actually read); `--forbid-text` warns
+when a word that must not appear does. Matching is case-insensitive and
+ignores spacing/punctuation, so `--expect-text "199:59"` matches OCR output
+`199 59`. Both flags accept comma-separated words and can be repeated.
+
+OCR is optional and pluggable — the core install stays Pillow-only. Install
+one backend:
+
+```bash
+# Option A: Tesseract OCR (system package)
+apt install tesseract-ocr        # Debian/Ubuntu
+brew install tesseract           # macOS
+# Windows: https://github.com/tesseract-ocr/tesseract
+
+# Option B: RapidOCR via the optional extra
+pip install "listing-image-qa[ocr]"
+```
+
+`--ocr-backend auto` (default) uses Tesseract if it is on `PATH`, else
+RapidOCR if installed; `--ocr-lang eng+chi_sim` sets Tesseract languages.
+With no backend available, text checks exit with install instructions
+instead of silently passing. In Python you can inject any engine:
+`scan(path, expect_text="STOP", ocr=lambda p: my_ocr(p))`.
 
 Example output:
 
@@ -93,6 +130,10 @@ print(report.to_markdown())
 # Or compare against an approved reference image:
 report = scan("./listing-images", reference="./approved/main.png")
 open("report.html", "w").write(report.to_html())
+
+# OCR text check with an injected backend (or omit ocr= to auto-detect):
+report = scan("./listing-images", expect_text="STOP,START",
+              forbid_text="CompetitorBrand")
 ```
 
 ## How the deformation check works
@@ -106,10 +147,10 @@ assumption — so treat scene-image results as a hint, not a verdict. Front and
 
 ## Roadmap
 
-- [ ] OCR spot-checks for on-product text (e.g. display readings, button labels)
+- [x] OCR spot-checks for on-product text (display readings, button labels) (v0.3.0)
 - [x] Reference-image comparison against an approved standard product shot (v0.2.0)
 - [ ] Marketplace preset packs (Amazon, Shopify, Taobao/Tmall, JD, Pinduoduo)
-- [x] HTML report with thumbnails (v0.2.0); bounding-box overlays still to do
+- [x] HTML report with thumbnails (v0.2.0) and bounding-box overlays (v0.3.0)
 
 ## Contributing
 
@@ -133,6 +174,7 @@ MIT — see [LICENSE](LICENSE).
 - 主图背景是否接近纯白
 - 产品宽高比是否偏离真实尺寸（例如真实 6.7×16.7 cm，比例 0.401），偏离超阈值就报警
 - 与已确认的参考图对比（`--reference`）：产品宽高比和填充率偏离超容差就报警
-- 是否有近重复图片、文件是否超限，并生成 Markdown / JSON / 带缩略图的 HTML 报告
+- 产品文字 OCR 检查：`--expect-text "STOP,START"` 查按键/显示屏文字是否缺失或乱码，`--forbid-text` 查不应出现的词（需安装可选 OCR 后端：系统 tesseract 或 `pip install "listing-image-qa[ocr]"`）
+- 是否有近重复图片、文件是否超限，并生成 Markdown / JSON / 带缩略图和产品外框的 HTML 报告
 
 适合在批量出图后、交付或上架前跑一遍，也能接进 CI。
