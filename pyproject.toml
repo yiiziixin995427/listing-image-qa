@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "listing-image-qa"
-version = "0.3.0"
+version = "0.4.0"
 description = "QA checks for ecommerce and AI-generated product listing images: size, background, duplicates, sharpness, product aspect/deformation drift, and OCR on-product text checks."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [{ name = "Yi" }]
-keywords = ["ecommerce", "product-images", "qa", "ai-generated-images", "amazon", "listing"]
+keywords = ["ecommerce", "product-images", "qa", "ai-generated-images", "amazon", "ebay", "etsy", "shopify", "walmart", "listing"]
 dependencies = ["Pillow>=10.0"]
 
 [project.optional-dependencies]
